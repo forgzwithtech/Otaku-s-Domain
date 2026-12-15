@@ -26,7 +26,8 @@ export const apiService = {
   async getMyProfile() {
     const headers = await getAuthHeaders();
     const res = await fetch(`${API_BASE_URL}/auth/me`, {
-      headers
+      headers,
+      signal: AbortSignal.timeout(15000)
     });
     if (!res.ok) throw new Error('Failed to fetch user profile.');
     return res.json();

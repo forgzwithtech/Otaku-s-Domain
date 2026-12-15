@@ -42,17 +42,33 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     }));
 
 // 4. CORS Policy Setup
+// Extra origins can be added on Render with the env var  Cors__AllowedOrigins = https://a.com,https://b.com
+var allowedOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+{
+    "http://localhost:5173",
+    "http://localhost:4173",
+    "https://theotakusdomain.vercel.app"
+};
+foreach (var o in (builder.Configuration["Cors:AllowedOrigins"] ?? "")
+             .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+    allowedOrigins.Add(o.TrimEnd('/'));
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("OtakusDomainPolicy", policy =>
     {
-        policy.WithOrigins(
-                "http://localhost:5173", 
-                "https://theotakusdomain.vercel.app"
-              )
+        policy.SetIsOriginAllowed(origin =>
+              {
+                  if (allowedOrigins.Contains(origin.TrimEnd('/'))) return true;
+                  // Vercel preview deployments of this project (theotakusdomain-git-xyz.vercel.app)
+                  return Uri.TryCreate(origin, UriKind.Absolute, out var u)
+                      && u.Scheme == Uri.UriSchemeHttps
+                      && u.Host.StartsWith("theotakusdomain", StringComparison.OrdinalIgnoreCase)
+                      && u.Host.EndsWith(".vercel.app", StringComparison.OrdinalIgnoreCase);
+              })
               .AllowAnyHeader()
               .AllowAnyMethod()
-              .AllowCredentials();
+              .SetPreflightMaxAge(TimeSpan.FromHours(1));
     });
 });
 
@@ -67,6 +83,7 @@ builder.Services.AddControllers()
 // 6. Supabase JWT Auth Setup
 var jwksUri = builder.Configuration["Supabase:JwksUri"];
 var jwtIssuer = builder.Configuration["Supabase:Issuer"];
+var jwks = new JwksCache(jwksUri);
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -74,21 +91,9 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuerSigningKey = true,
-            IssuerSigningKeyResolver = (token, securityToken, kid, parameters) =>
-            {
-                if (string.IsNullOrWhiteSpace(jwksUri)) return Enumerable.Empty<SecurityKey>();
-                try
-                {
-                    using var client = new HttpClient();
-                    var json = client.GetStringAsync(jwksUri).Result;
-                    var keys = new JsonWebKeySet(json);
-                    return keys.GetSigningKeys();
-                }
-                catch
-                {
-                    return Enumerable.Empty<SecurityKey>();
-                }
-            },
+            // Keys are cached (the old code downloaded the JWKS on EVERY request with a blocking .Result,
+            // which starves the thread pool on Render and shows up as random timeouts / CORS errors).
+            IssuerSigningKeyResolver = (token, securityToken, kid, parameters) => jwks.GetKeys(kid),
             ValidateIssuer = !string.IsNullOrWhiteSpace(jwtIssuer),
             ValidIssuer = jwtIssuer,
             ValidateAudience = false,
@@ -116,6 +121,22 @@ var app = builder.Build();
 // CORS executes first to ensure headers exist on all status codes
 app.UseCors("OtakusDomainPolicy");
 
+// Turn unhandled exceptions into a JSON 500 *after* CORS has added its headers.
+// Without this, a crash returns a bare 500 with no Access-Control-Allow-Origin header and the browser
+// reports it as a CORS error instead of the real problem.
+app.Use(async (ctx, next) =>
+{
+    try { await next(); }
+    catch (Exception ex)
+    {
+        var logger = ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Unhandled");
+        logger.LogError(ex, "Unhandled exception on {Method} {Path}", ctx.Request.Method, ctx.Request.Path);
+        if (ctx.Response.HasStarted) throw;
+        ctx.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        await ctx.Response.WriteAsJsonAsync(new { message = "Server error. Please try again in a moment.", error = ex.GetType().Name });
+    }
+});
+
 app.UseSwagger();
 app.UseSwaggerUI(c =>
 {
@@ -140,8 +161,21 @@ app.MapControllers();
 // 8. Non-blocking Database Seeding
 _ = Task.Run(async () =>
 {
-    await Task.Delay(2000);
+    await Task.Delay(500);
     using var scope = app.Services.CreateScope();
+
+    // Make sure the cosplay tables exist (idempotent). The EF migrations in this repo do not contain them.
+    try
+    {
+        var schemaDb = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await CosplaySchema.EnsureAsync(schemaDb);
+        Console.WriteLine("[Startup] Cosplay tables verified.");
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[Startup] Cosplay schema check failed: {ex.Message}");
+    }
+
     try
     {
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -291,3 +325,113 @@ _ = Task.Run(async () =>
 });
 
 app.Run();
+
+// ---------------------------------------------------------------------------
+// Helpers (type declarations must stay below the top-level statements)
+// ---------------------------------------------------------------------------
+sealed class JwksCache
+{
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8) };
+    private readonly string? _uri;
+    private readonly object _lock = new();
+    private IList<SecurityKey> _keys = new List<SecurityKey>();
+    private DateTime _fetchedAtUtc = DateTime.MinValue;
+
+    public JwksCache(string? uri) { _uri = uri; }
+
+    public IEnumerable<SecurityKey> GetKeys(string? kid)
+    {
+        if (string.IsNullOrWhiteSpace(_uri)) return Array.Empty<SecurityKey>();
+
+        var age = DateTime.UtcNow - _fetchedAtUtc;
+        var hasKeys = _keys.Count > 0;
+        var kidKnown = kid == null || _keys.Any(k => k.KeyId == kid);
+
+        // fresh enough and the token's key is known -> no network call
+        if (hasKeys && kidKnown && age < TimeSpan.FromHours(1)) return _keys;
+        // unknown kid (key rotation) or stale -> refresh, but never more than once per 30s
+        if (age < TimeSpan.FromSeconds(30)) return _keys;
+
+        lock (_lock)
+        {
+            age = DateTime.UtcNow - _fetchedAtUtc;
+            if (age < TimeSpan.FromSeconds(30)) return _keys;
+            try
+            {
+                var json = Http.GetStringAsync(_uri).GetAwaiter().GetResult();
+                var fresh = new JsonWebKeySet(json).GetSigningKeys();
+                if (fresh.Count > 0) _keys = fresh;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[JWKS] refresh failed: {ex.Message}"); // keep serving the old keys
+            }
+            _fetchedAtUtc = DateTime.UtcNow;
+            return _keys;
+        }
+    }
+}
+
+static class CosplaySchema
+{
+    public static async Task EnsureAsync(AppDbContext db)
+    {
+        const string sql = """
+CREATE TABLE IF NOT EXISTS public."CosplayEntries" (
+  "Id" integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  "UserId" uuid NOT NULL REFERENCES public."UserProfiles"("Id") ON DELETE CASCADE,
+  "FullName" varchar(100) NOT NULL,
+  "StageName" varchar(60),
+  "Gender" varchar(30) NOT NULL,
+  "CharacterName" varchar(100) NOT NULL,
+  "SeriesName" varchar(100) NOT NULL,
+  "BuildType" varchar(20) NOT NULL DEFAULT 'Handmade',
+  "Bio" varchar(600),
+  "WhatsApp" varchar(30) NOT NULL,
+  "Instagram" varchar(60),
+  "ReferenceImageUrl" text,
+  "PerformancePhotoUrl" text NOT NULL,
+  "GalleryImagesJson" jsonb NOT NULL DEFAULT '[]'::jsonb,
+  "AcceptedRules" boolean NOT NULL DEFAULT false,
+  "IsHidden" boolean NOT NULL DEFAULT false,
+  "CreatedAt" timestamp without time zone NOT NULL DEFAULT (now() at time zone 'utc'),
+  "UpdatedAt" timestamp without time zone NOT NULL DEFAULT (now() at time zone 'utc')
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_CosplayEntries_UserId" ON public."CosplayEntries" ("UserId");
+
+CREATE TABLE IF NOT EXISTS public."CosplayVotes" (
+  "Id" integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  "EntryId" integer NOT NULL REFERENCES public."CosplayEntries"("Id") ON DELETE CASCADE,
+  "VoterId" uuid NOT NULL,
+  "CreatedAt" timestamp without time zone NOT NULL DEFAULT (now() at time zone 'utc')
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_CosplayVotes_VoterId" ON public."CosplayVotes" ("VoterId");
+CREATE INDEX IF NOT EXISTS "IX_CosplayVotes_EntryId" ON public."CosplayVotes" ("EntryId");
+
+CREATE TABLE IF NOT EXISTS public."CosplayConfigs" (
+  "Id" integer PRIMARY KEY,
+  "RegistrationClosesUtc" timestamp without time zone,
+  "VotingOpensUtc" timestamp without time zone,
+  "VotingClosesUtc" timestamp without time zone,
+  "WinnerEntryId" integer,
+  "WinnerHeadline" varchar(120) NOT NULL DEFAULT '2026 Anime Fest Winner',
+  "WinnerPublished" boolean NOT NULL DEFAULT false,
+  "WinnerPublishedAt" timestamp without time zone,
+  "UpdatedAt" timestamp without time zone NOT NULL DEFAULT (now() at time zone 'utc')
+);
+INSERT INTO public."CosplayConfigs" ("Id") VALUES (1) ON CONFLICT ("Id") DO NOTHING;
+""";
+        await db.Database.ExecuteSqlRawAsync(sql);
+
+        // Keep WhatsApp numbers / emails off the public Supabase REST API (the .NET API role bypasses RLS).
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+ALTER TABLE public."CosplayEntries" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public."CosplayVotes"   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public."CosplayConfigs" ENABLE ROW LEVEL SECURITY;
+""");
+        }
+        catch (Exception ex) { Console.WriteLine($"[Startup] RLS step skipped: {ex.Message}"); }
+    }
+}

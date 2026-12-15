@@ -23,16 +23,28 @@ const input = "w-full border-2 border-black px-3 py-2 font-mono text-sm outline-
 
 export default function CosplayManager({ isAdmin = false }: { isAdmin?: boolean }) {
   const [rows, setRows] = useState<CosplayAdminRow[]>([]);
-  const [settings, setSettings] = useState<CosplaySettings | null>(null);
+  const DEFAULT_SETTINGS: CosplaySettings = {
+    phase: "registration",
+    serverNowUtc: new Date().toISOString(),
+    registrationClosesUtc: "2026-12-19T13:45:00Z",
+    votingOpensUtc: "2026-12-19T14:00:00Z",
+    votingClosesUtc: "2026-12-19T23:00:00Z",
+    usingCustomSchedule: false,
+    winnerEntryId: null,
+    winnerHeadline: "2026 Anime Fest Winner",
+    winnerPublished: false,
+    topEntry: null,
+  };
+  const [settings, setSettings] = useState<CosplaySettings | null>(DEFAULT_SETTINGS);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState("");
 
   // schedule form
-  const [regClose, setRegClose] = useState("");
-  const [voteOpen, setVoteOpen] = useState("");
-  const [voteClose, setVoteClose] = useState("");
+  const [regClose, setRegClose] = useState(() => toLocalInput("2026-12-19T13:45:00Z"));
+  const [voteOpen, setVoteOpen] = useState(() => toLocalInput("2026-12-19T14:00:00Z"));
+  const [voteClose, setVoteClose] = useState(() => toLocalInput("2026-12-19T23:00:00Z"));
 
   // winner form
   const [headline, setHeadline] = useState("2026 Anime Fest Winner");

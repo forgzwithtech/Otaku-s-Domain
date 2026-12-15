@@ -102,14 +102,19 @@ const NET_MSG = "Can't reach the server. It may be waking up, so wait about 30 s
 // Render's free tier sleeps; the first request(s) can fail while it wakes. Retry GETs, give a readable error.
 async function doFetch(url: string, init?: RequestInit): Promise<Response> {
   const isGet = !init?.method || init.method.toUpperCase() === "GET";
-  const attempts = isGet ? 3 : 1;
+  const attempts = isGet ? 2 : 1;
   let lastErr: unknown;
   for (let i = 0; i < attempts; i++) {
+    // never wait forever: abort each attempt after 15s
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
     try {
-      return await doFetch(url, init);
+      return await fetch(url, { ...init, signal: ctrl.signal });
     } catch (e) {
       lastErr = e;
-      if (i < attempts - 1) await new Promise((r) => setTimeout(r, 2500 * (i + 1)));
+      if (i < attempts - 1) await new Promise((r) => setTimeout(r, 2000));
+    } finally {
+      clearTimeout(timer);
     }
   }
   console.error("Cosplay API unreachable:", url, lastErr);

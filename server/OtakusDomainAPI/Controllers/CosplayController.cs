@@ -93,7 +93,17 @@ public class CosplayController : ControllerBase
 
     private async Task<Timeline> TimelineAsync()
     {
-        var cfg = await _context.CosplayConfigs.AsNoTracking().FirstOrDefaultAsync(c => c.Id == 1) ?? new CosplayConfig();
+        CosplayConfig cfg;
+        try
+        {
+            cfg = await _context.CosplayConfigs.AsNoTracking().FirstOrDefaultAsync(c => c.Id == 1) ?? new CosplayConfig();
+        }
+        catch (Exception ex)
+        {
+            // e.g. the CosplayConfigs table is missing: fall back to the default schedule instead of a 500
+            Console.WriteLine($"[Cosplay] Could not read CosplayConfigs: {ex.Message}");
+            cfg = new CosplayConfig();
+        }
         var reg = AsUtc(cfg.RegistrationClosesUtc) ?? DefaultRegistrationCloses;
         var open = AsUtc(cfg.VotingOpensUtc) ?? DefaultVotingOpens;
         var close = AsUtc(cfg.VotingClosesUtc) ?? DefaultVotingCloses;
@@ -250,7 +260,7 @@ public class CosplayController : ControllerBase
             {
                 Entry = e,
                 Votes = e.Votes.Count,
-                Faction = e.User != null ? e.User.Faction.ToString() : "None",
+                Faction = e.User != null ? (GuildFaction?)e.User.Faction : null,
                 Avatar = e.User != null ? e.User.AvatarUrl : null
             })
             .ToListAsync();
@@ -277,7 +287,7 @@ public class CosplayController : ControllerBase
             referenceImageUrl = r.Entry.ReferenceImageUrl,
             performancePhotoUrl = r.Entry.PerformancePhotoUrl,
             galleryImageUrls = ParseGallery(r.Entry.GalleryImagesJson),
-            faction = r.Faction,
+            faction = (r.Faction ?? GuildFaction.None).ToString(),
             avatarUrl = r.Avatar,
             voteCount = r.Votes,
             isMine = me != null && r.Entry.UserId == me.Value
@@ -603,7 +613,12 @@ public class CosplayController : ControllerBase
         }
 
         cfg.UpdatedAt = DateTime.UtcNow;
-        await _context.SaveChangesAsync();
+        try { await _context.SaveChangesAsync(); }
+        catch (DbUpdateException ex)
+        {
+            Console.WriteLine($"[Cosplay] Saving schedule failed: {ex.InnerException?.Message ?? ex.Message}");
+            return StatusCode(500, new { message = "Could not save the schedule (database error). Check the server logs." });
+        }
         return Ok(new { message = req.ResetToDefaults ? "Schedule reset to defaults." : "Schedule saved." });
     }
 

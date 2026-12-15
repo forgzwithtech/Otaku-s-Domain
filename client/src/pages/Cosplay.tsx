@@ -46,6 +46,7 @@ export default function Cosplay({ guild = "none" }: { guild?: string }) {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<any | null>(null);
+  const [sessionUserId, setSessionUserId] = useState<string | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [myEntry, setMyEntry] = useState<CosplayMyEntry | null>(null);
 
@@ -83,12 +84,14 @@ export default function Cosplay({ guild = "none" }: { guild?: string }) {
   useEffect(() => {
     (async () => {
       const { data: { session } } = await supabase.auth.getSession();
-      if (session) {
-        try { setProfile(await apiService.getMyProfile()); } catch { /* ignore */ }
-        await loadMine();
-      }
+      // Know "logged in or not" immediately from the local session; never wait on the API for it.
+      if (session) setSessionUserId(session.user.id);
       setAuthChecked(true);
       loadEntries();
+      if (session) {
+        apiService.getMyProfile().then(setProfile).catch(() => { /* ignore */ });
+        loadMine();
+      }
     })();
   }, [loadEntries, loadMine]);
 
@@ -102,7 +105,7 @@ export default function Cosplay({ guild = "none" }: { guild?: string }) {
     return () => clearInterval(t);
   }, [phase, loadEntries]);
 
-  const loggedIn = !!profile;
+  const loggedIn = !!profile || !!sessionUserId;
   const maxVotes = useMemo(() => entries.reduce((m, e) => Math.max(m, e.voteCount), 0), [entries]);
   const ranked = useMemo(() => [...entries].sort((a, b) => b.voteCount - a.voteCount), [entries]);
   const rankOf = useMemo(() => new Map(ranked.map((e, i) => [e.id, i + 1])), [ranked]);
@@ -354,9 +357,9 @@ export default function Cosplay({ guild = "none" }: { guild?: string }) {
               ) : (
                 <CosplayRegisterForm
                   key={myEntry?.id ?? "new"}
-                  userId={profile.id}
-                  defaultName={profile.displayName || ""}
-                  faction={profile.faction}
+                  userId={profile?.id ?? sessionUserId!}
+                  defaultName={profile?.displayName || ""}
+                  faction={profile?.faction ?? "None"}
                   existing={myEntry}
                   phase={phase}
                   onDone={async () => { await loadMine(); await loadEntries(); await refresh(); setTab("gallery"); }}
