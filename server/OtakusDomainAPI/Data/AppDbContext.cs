@@ -32,6 +32,9 @@ public class AppDbContext : DbContext
 public DbSet<ForumThreadLike> ForumThreadLikes => Set<ForumThreadLike>();
 public DbSet<ForumCommentLike> ForumCommentLikes => Set<ForumCommentLike>();
 public DbSet<UserNotification> UserNotifications => Set<UserNotification>();
+public DbSet<CosplayEntry> CosplayEntries => Set<CosplayEntry>();
+public DbSet<CosplayVote> CosplayVotes => Set<CosplayVote>();
+public DbSet<CosplayConfig> CosplayConfigs => Set<CosplayConfig>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -63,5 +66,18 @@ public DbSet<UserNotification> UserNotifications => Set<UserNotification>();
         modelBuilder.Entity<StoreOrder>()
             .Property(o => o.OrderStatus)
             .HasConversion<string>();
+
+        modelBuilder.Entity<CosplayEntry>(entity =>
+        {
+            entity.HasIndex(e => e.UserId).IsUnique(); // one entry per account
+            entity.HasOne(e => e.User).WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasMany(e => e.Votes).WithOne(v => v.Entry).HasForeignKey(v => v.EntryId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<CosplayVote>(entity =>
+        {
+            entity.HasIndex(v => v.VoterId).IsUnique(); // one vote per account
+            entity.HasIndex(v => v.EntryId);
+        });
     }
 }
