@@ -40,21 +40,43 @@ export default function CosplayManager({ isAdmin = false }: { isAdmin?: boolean 
 
   const load = useCallback(async () => {
     setLoading(true);
-    try {
-      const [list, st] = await Promise.all([cosplayApi.adminEntries(), cosplayApi.adminGetSettings()]);
-      setRows(list.entries);
+    // Load independently: one failing endpoint must not hide the schedule controls.
+    const [listRes, stRes] = await Promise.allSettled([cosplayApi.adminEntries(), cosplayApi.adminGetSettings()]);
+    const errors: string[] = [];
+
+    if (listRes.status === "fulfilled") setRows(listRes.value.entries);
+    else errors.push(`Entries: ${(listRes.reason as Error)?.message ?? "failed"}`);
+
+    if (stRes.status === "fulfilled") {
+      const st = stRes.value;
       setSettings(st);
       setRegClose(toLocalInput(st.registrationClosesUtc));
       setVoteOpen(toLocalInput(st.votingOpensUtc));
       setVoteClose(toLocalInput(st.votingClosesUtc));
       setHeadline(st.winnerHeadline || "2026 Anime Fest Winner");
       setWinnerId(st.winnerEntryId ? String(st.winnerEntryId) : "top");
-      setMsg(null);
-    } catch (e: any) {
-      setMsg({ text: e.message, ok: false });
-    } finally {
-      setLoading(false);
+    } else {
+      errors.push(`Settings: ${(stRes.reason as Error)?.message ?? "failed"}`);
+      // Fallback so the schedule form still shows up and can be saved.
+      setSettings((prev) => prev ?? {
+        phase: "registration",
+        serverNowUtc: new Date().toISOString(),
+        registrationClosesUtc: "2026-12-19T13:45:00Z",
+        votingOpensUtc: "2026-12-19T14:00:00Z",
+        votingClosesUtc: "2026-12-19T23:00:00Z",
+        usingCustomSchedule: false,
+        winnerEntryId: null,
+        winnerHeadline: "2026 Anime Fest Winner",
+        winnerPublished: false,
+        topEntry: null,
+      });
+      setRegClose((v) => v || toLocalInput("2026-12-19T13:45:00Z"));
+      setVoteOpen((v) => v || toLocalInput("2026-12-19T14:00:00Z"));
+      setVoteClose((v) => v || toLocalInput("2026-12-19T23:00:00Z"));
     }
+
+    setMsg(errors.length ? { text: errors.join(" | "), ok: false } : null);
+    setLoading(false);
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -63,9 +85,8 @@ export default function CosplayManager({ isAdmin = false }: { isAdmin?: boolean 
     setBusy(true);
     try {
       const r = await fn();
-      setMsg({ text: r.message, ok: true });
       await load();
-      setMsg({ text: r.message, ok: true });
+      setMsg((cur) => (cur && !cur.ok ? cur : { text: r.message, ok: true }));
     } catch (e: any) {
       setMsg({ text: e.message, ok: false });
     } finally {
@@ -73,8 +94,13 @@ export default function CosplayManager({ isAdmin = false }: { isAdmin?: boolean 
     }
   };
 
-  const saveSchedule = () =>
-    run(() => cosplayApi.adminSaveSettings({ registrationClosesUtc: toIso(regClose), votingOpensUtc: toIso(voteOpen), votingClosesUtc: toIso(voteClose) }));
+  const saveSchedule = () => {
+    if (!regClose || !voteOpen || !voteClose) { setMsg({ text: "Fill in all three times.", ok: false }); return; }
+    const r = new Date(regClose).getTime(), o = new Date(voteOpen).getTime(), c = new Date(voteClose).getTime();
+    if (o < r) { setMsg({ text: "Voting can't open before registration closes.", ok: false }); return; }
+    if (c <= o) { setMsg({ text: "Voting must close after it opens.", ok: false }); return; }
+    return run(() => cosplayApi.adminSaveSettings({ registrationClosesUtc: toIso(regClose), votingOpensUtc: toIso(voteOpen), votingClosesUtc: toIso(voteClose) }));
+  };
 
   const quick = (reg: Date, open: Date, close: Date) =>
     run(() => cosplayApi.adminSaveSettings({ registrationClosesUtc: reg.toISOString(), votingOpensUtc: open.toISOString(), votingClosesUtc: close.toISOString() }));

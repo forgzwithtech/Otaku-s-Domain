@@ -9,8 +9,13 @@ const FALLBACK = {
   votingClosesUtc: "2026-12-19T23:00:00Z",
 };
 
+const CACHE_KEY = "cosplay-status-v1";
+function readCache(): CosplayStatus | null {
+  try { const raw = localStorage.getItem(CACHE_KEY); return raw ? (JSON.parse(raw) as CosplayStatus) : null; } catch { return null; }
+}
+
 export function useCosplayPhase() {
-  const [status, setStatus] = useState<CosplayStatus | null>(null);
+  const [status, setStatus] = useState<CosplayStatus | null>(() => readCache());
   const [offset, setOffset] = useState(0); // serverTime - clientTime, so wrong phone clocks don't matter
   const [now, setNow] = useState(() => Date.now());
 
@@ -18,6 +23,7 @@ export function useCosplayPhase() {
     try {
       const s = await cosplayApi.getStatus();
       setStatus(s);
+      try { localStorage.setItem(CACHE_KEY, JSON.stringify(s)); } catch { /* ignore */ }
       setOffset(new Date(s.serverNowUtc).getTime() - Date.now());
     } catch {
       /* fallback times are used */
@@ -27,7 +33,9 @@ export function useCosplayPhase() {
   useEffect(() => {
     refresh();
     const t = setInterval(refresh, 60000); // pick up admin schedule changes / winner announcement
-    return () => clearInterval(t);
+    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", onVisible); };
   }, [refresh]);
 
   useEffect(() => {
