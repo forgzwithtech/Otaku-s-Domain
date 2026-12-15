@@ -6,12 +6,13 @@ import { fetchAllEvents, scanGatekeeperTicket } from "../../services/eventsApi";
 import StoreManager from "../../components/admin/StoreManager";
 import TrialPipeline from "../../components/admin/TrialPipeline";
 import RecruitmentQueue from "../../components/admin/RecruitmentQueue";
+import CosplayManager from "../../components/admin/CosplayManager";
 
 const F_DISPLAY = "'Anton', sans-serif";
 
 export default function ModeratorDashboard() {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<"gatekeeper" | "store" | "trials" | "recruits">("gatekeeper");
+  const [activeTab, setActiveTab] = useState<"gatekeeper" | "store" | "trials" | "recruits" | "cosplay">("gatekeeper");
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [userProfile, setUserProfile] = useState<any | null>(null);
 
@@ -169,6 +170,14 @@ export default function ModeratorDashboard() {
           >
             🎬 Casting Auditions
           </button>
+          <button
+            onClick={() => setActiveTab("cosplay")}
+            className={`px-5 py-2.5 uppercase font-black text-xs border-2 border-black transition-all cursor-pointer ${
+              activeTab === "cosplay" ? "bg-black text-white shadow-[4px_4px_0px_#000]" : "bg-white text-black hover:bg-zinc-200"
+            }`}
+          >
+            🎭 Cosplay
+          </button>
         </div>
 
         {/* TAB 1: CONTEXT-BOUND GATE CHECK-IN */}
@@ -291,6 +300,7 @@ export default function ModeratorDashboard() {
 
         {/* TAB 4: RECRUITMENT CASTING */}
         {activeTab === "recruits" && <RecruitmentQueue />}
+        {activeTab === "cosplay" && <CosplayManager isAdmin={userProfile?.role?.toLowerCase() === "admin"} />}
       </div>
     </div>
   );

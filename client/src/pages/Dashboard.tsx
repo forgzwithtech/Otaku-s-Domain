@@ -7,6 +7,7 @@ import WalletStatsCard from '../components/dashboard/WalletStatsCard';
 import GlobalBackground from '../components/GlobalBackground';
 import { Link } from 'react-router-dom';
 import GuildInvites from '../components/GuildInvites';
+import MyCosplayCard from '../components/cosplay/MyCosplayCard';
 
 interface UserProfile {
   id: string;
@@ -258,6 +259,8 @@ export default function Dashboard() {
           questPoints={profile.questPoints}
           eventCredits={profile.eventCredits}
         />
+
+        <MyCosplayCard userId={profile.id} />
 
         <GuildInvites />
       </div>

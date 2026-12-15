@@ -12,6 +12,7 @@ import AdminDashboard from './pages/interpool/Admin';
 import ForumHub from './pages/Forum';
 import ForumThreadDetail from './pages/forum/ForumThreadDetails';
 import Events from './pages/Events';
+import Cosplay from './pages/Cosplay';
 import GatekeeperScanner from './pages/interpool/GateKeeeperScanner';
 import PaymentSuccess from './pages/events/PaymentSuccessful';
 import Store from './pages/Store';
@@ -61,6 +62,7 @@ export default function App() {
               <Route path="/forum" element={<ForumHub />} />
               <Route path="/forum/:id" element={<ForumThreadDetail />} />
               <Route path="/events" element={<Events />} />
+              <Route path="/cosplay" element={<Cosplay guild={guild} />} />
               <Route path="/interpool/gatekeeper" element={<GatekeeperScanner />} />
               <Route path="/events/payment-success" element={<PaymentSuccess />} />
               <Route path="/interpool/admin" element={<AdminDashboard />} />

@@ -2,6 +2,7 @@ import React from 'react';
 import type { GuildType as AppGuildType } from '../App';
 import GlobalBackground from '../components/GlobalBackground';
 import Hero from '../components/Hero';
+import CosplayHomeBanner from '../components/cosplay/CosplayHomeBanner';
 import GuildInvites from '../components/GuildInvites';
 import SocialPulse from '../components/SocialPulse';
 import VaultGateway from '../components/VaultGateway';
@@ -50,6 +51,8 @@ export default function Home({ guild }: HomeProps) {
       
       {/* 5. Pass the mapped theme object down to clear the TS errors */}
       <Hero guild={activeTheme} />
+
+      <CosplayHomeBanner />
       
       <GuildInvites />
       

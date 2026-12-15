@@ -120,7 +120,7 @@ export default function Navbar({ guild, setGuild }: NavbarProps) {
 
           {/* DESKTOP CENTER LINKS */}
           <div className="hidden md:flex items-center gap-1 lg:gap-2 font-display text-sm uppercase tracking-wider font-bold">
-            {['Vault', 'Forum', 'Events', 'Store'].map((item) => (
+            {['Vault', 'Forum', 'Events', 'Cosplay', 'Store'].map((item) => (
               <Link 
                 key={item} 
                 to={`/${item.toLowerCase()}`} 
@@ -260,7 +260,7 @@ export default function Navbar({ guild, setGuild }: NavbarProps) {
         }`}
       >
         <div className="flex flex-col gap-5 font-display text-2xl uppercase tracking-wider">
-          {['Vault', 'Forum', 'Events', 'Store'].map((item) => (
+          {['Vault', 'Forum', 'Events', 'Cosplay', 'Store'].map((item) => (
             <Link
               key={item}
               to={`/${item.toLowerCase()}`}

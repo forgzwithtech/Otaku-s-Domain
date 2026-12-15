@@ -9,13 +9,14 @@ import SponsorManager from "../../components/admin/SponsorsManager";
 import RecruitmentQueue from "../../components/admin/RecruitmentQueue";
 import EventManager from "../../components/admin/EventsManager";
 import StoreManager from "../../components/admin/StoreManager";
+import CosplayManager from "../../components/admin/CosplayManager";
 
 const F_DISPLAY = "'Anton', sans-serif";
 const F_MONO = "'Space Mono', monospace";
 
 export default function AdminDashboard() {
   const [telemetry, setTelemetry] = useState<any>(null);
-  const [activeTab, setActiveTab] = useState<"users" | "events" | "merch" | "slides" | "trials" | "sponsors" | "recruits">("users");
+  const [activeTab, setActiveTab] = useState<"users" | "events" | "merch" | "slides" | "trials" | "sponsors" | "recruits" | "cosplay">("users");
 
   useEffect(() => {
     async function load() {
@@ -120,6 +121,15 @@ export default function AdminDashboard() {
           >
             🎬 Casting Queue
           </button>
+          <button
+            onClick={() => setActiveTab("cosplay")}
+            className={`px-6 py-2.5 uppercase font-black text-sm border-2 border-black transition-all ${
+              activeTab === "cosplay" ? "bg-black text-white shadow-[4px_4px_0px_#000]" : "bg-white text-black hover:bg-zinc-200"
+            }`}
+            style={{ fontFamily: F_DISPLAY }}
+          >
+            🎭 Cosplay
+          </button>
         </div>
 
         {/* Tab Modules */}
@@ -130,6 +140,7 @@ export default function AdminDashboard() {
         {activeTab === "trials" && <TrialPipeline />}
         {activeTab === "sponsors" && <SponsorManager />}
         {activeTab === "recruits" && <RecruitmentQueue />}
+        {activeTab === "cosplay" && <CosplayManager isAdmin />}
       </div>
     </div>
   );
